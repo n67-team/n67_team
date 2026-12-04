@@ -3,10 +3,18 @@ body {
     background-color: #111827;
     color: white;
     font-family: Arial, sans-serif;
-    text-align: center;
-    padding-top: 100px;
+
+    /* Center the square */
+    min-height: 100vh;
+    margin: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
 }
 
-h1 {
-    color: #38bdf8;
+/* The square */
+.square {
+    width: 200px;
+    height: 200px;
+    background-color: #38bdf8;
 }
