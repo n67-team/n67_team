@@ -18,6 +18,9 @@
     }
     </script>
 
+    <!-- MQTT client (talks to the two ESP32 boards through a cloud broker) -->
+    <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+
     <!-- STEP file reader (only used by the optional "Inspect another STEP file" button) -->
     <script src="https://cdn.jsdelivr.net/npm/occt-import-js@0.0.23/dist/occt-import-js.js"></script>
 </head>
@@ -31,11 +34,58 @@
 
     <main>
 
-        <section class="viewer-section">
-            <div id="viewer">
-                <div id="loading">Loading model...</div>
-            </div>
-        </section>
+        <div class="cloud-row">Cloud link <span id="hwBroker" class="badge amber">Connecting to cloud...</span></div>
+
+        <div class="dashboard" id="dashboard">
+
+            <section class="panel view-card">
+                <div class="view-head">
+                    <div class="seg" role="group" aria-label="Camera type">
+                        <button type="button" id="camPersp" class="seg-btn active">Perspective</button>
+                        <button type="button" id="camOrtho" class="seg-btn">Orthographic</button>
+                    </div>
+                    <button type="button" id="expandBtn" class="ghost">Expand view</button>
+                </div>
+                <div id="viewer">
+                    <div id="loading">Loading model...</div>
+                </div>
+            </section>
+
+            <section class="panel mcu" id="masterCard">
+                <div class="mcu-head">
+                    <h3>Master MCU</h3>
+                    <span id="hwMasterBadge" class="badge grey">Unknown</span>
+                </div>
+                <div id="hwMasterInfo" class="muted">-</div>
+                <h4>Gyroscope readings</h4>
+                <pre id="hwMasterData">-</pre>
+            </section>
+
+            <section class="panel mcu" id="slaveCard">
+                <div class="mcu-head">
+                    <h3>Slave MCU</h3>
+                    <span id="hwSlaveBadge" class="badge grey">Unknown</span>
+                </div>
+                <div id="hwSlaveInfo" class="muted">-</div>
+                <div class="motor">
+                    <h4>JGA Motor 1 encoder readings</h4>
+                    <pre id="hwM1Data">-</pre>
+                    <div class="button-row small">
+                        <label class="check"><input type="checkbox" id="hwDrive1"> Move Joint 1</label>
+                        <button id="hwZero1" type="button">Zero</button>
+                    </div>
+                </div>
+                <div class="motor">
+                    <h4>JGA Motor 2 encoder readings</h4>
+                    <pre id="hwM2Data">-</pre>
+                    <div class="button-row small">
+                        <label class="check"><input type="checkbox" id="hwDrive2"> Move Joint 2</label>
+                        <button id="hwZero2" type="button">Zero</button>
+                    </div>
+                </div>
+            </section>
+
+        </div>
 
         <section class="panel" id="jointPanel">
             <h3>Joints</h3>

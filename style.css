@@ -35,8 +35,8 @@ header p {
 /* Main container */
 
 main {
-    width: 90%;
-    max-width: 1200px;
+    width: 94%;
+    max-width: 1400px;
     margin: 30px auto;
 }
 
@@ -80,7 +80,8 @@ main {
 
 #viewer {
     width: 100%;
-    height: 550px;
+    height: 100%;
+    min-height: 0;
     background-color: #1e293b;
     border: 1px solid #334155;
     border-radius: 10px;
@@ -244,4 +245,174 @@ button[hidden] {
         grid-column: 1 / -1;
         grid-row: 2;
     }
+}
+
+/* ---------- Hardware panel ---------- */
+
+.badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: bold;
+    margin-left: 8px;
+    vertical-align: middle;
+}
+
+.badge.green { background: #14532d; color: #86efac; }
+.badge.red   { background: #7f1d1d; color: #fca5a5; }
+.badge.amber { background: #78350f; color: #fcd34d; }
+.badge.grey  { background: #334155; color: #cbd5e1; }
+
+.muted {
+    color: #94a3b8;
+    font-size: 13px;
+    margin-top: 8px;
+    min-height: 18px;
+    overflow-wrap: anywhere;
+}
+
+.mcu pre {
+    margin: 10px 0 0;
+    color: #cbd5e1;
+    font-size: 13px;
+    white-space: pre-wrap;
+}
+
+
+/* ---------- Dashboard layout: arm on the left, MCU readings on the right ---------- */
+
+.cloud-row {
+    text-align: right;
+    color: #94a3b8;
+    font-size: 14px;
+    margin-bottom: 10px;
+}
+
+.dashboard {
+    display: grid;
+    grid-template-columns: 1.45fr 1fr;
+    grid-template-rows: minmax(0, 0.72fr) minmax(0, 1.28fr);
+    gap: 16px;
+    height: 680px;
+}
+
+.dashboard > .panel {
+    margin-top: 0;
+    min-height: 0;
+    overflow: auto;
+}
+
+.view-card {
+    grid-row: 1 / span 2;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 12px;
+}
+
+.view-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.view-card #viewer {
+    flex: 1;
+}
+
+.seg {
+    display: inline-flex;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.seg-btn {
+    background: #0f172a;
+    color: #94a3b8;
+    border-radius: 0;
+    padding: 7px 14px;
+    font-size: 13px;
+}
+
+.seg-btn:hover { background: #1e3a5f; }
+
+.seg-btn.active {
+    background: #0284c7;
+    color: #fff;
+}
+
+.ghost {
+    background: transparent;
+    color: #38bdf8;
+    border: 1px solid #38bdf8;
+    padding: 7px 14px;
+    font-size: 13px;
+}
+
+.ghost:hover { background: #0c4a6e; }
+
+.mcu-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.mcu-head h3 { margin: 0; }
+
+.mcu h4 {
+    margin: 12px 0 0;
+    color: #e2e8f0;
+    font-size: 14px;
+}
+
+.mcu pre {
+    margin: 6px 0 0;
+}
+
+.motor + .motor {
+    margin-top: 6px;
+}
+
+.button-row.small {
+    margin-top: 6px;
+    gap: 14px;
+}
+
+.button-row.small button {
+    padding: 6px 14px;
+    font-size: 13px;
+}
+
+/* Expanded: the arm takes the full width, MCU cards sit below it */
+.dashboard.expanded {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 78vh auto;
+    height: auto;
+}
+
+.dashboard.expanded .view-card {
+    grid-column: 1 / -1;
+    grid-row: 1;
+}
+
+.dashboard.expanded #masterCard { grid-column: 1; grid-row: 2; }
+.dashboard.expanded #slaveCard  { grid-column: 2; grid-row: 2; }
+
+@media (max-width: 800px) {
+    .dashboard,
+    .dashboard.expanded {
+        grid-template-columns: 1fr;
+        grid-template-rows: 62vh auto auto;
+        height: auto;
+    }
+    .view-card,
+    .dashboard.expanded .view-card { grid-column: 1; grid-row: 1; }
+    #masterCard,
+    .dashboard.expanded #masterCard { grid-column: 1; grid-row: 2; }
+    #slaveCard,
+    .dashboard.expanded #slaveCard  { grid-column: 1; grid-row: 3; }
 }

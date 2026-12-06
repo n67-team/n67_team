@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { initHardware } from "./hardware.js";
 
 
 // =====================================
@@ -28,12 +29,17 @@ const DEFAULT_STATUS =
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x1e293b);
 
-const camera = new THREE.PerspectiveCamera(
+// Two cameras that share one set of orbit controls; the toggle swaps between them.
+const perspCamera = new THREE.PerspectiveCamera(
     45,
     viewer.clientWidth / viewer.clientHeight,
     0.01,
     100
 );
+const orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
+let camera = perspCamera;
+let orthoHalfHeight = 1;
+const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(perspCamera.fov / 2));
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -66,6 +72,72 @@ scene.add(fillLight);
 
 
 // =====================================
+// FIT CAMERA + PERSPECTIVE / ORTHOGRAPHIC SWITCH
+// =====================================
+
+function updateOrthoFrustum() {
+    const aspect = (viewer.clientWidth / viewer.clientHeight) || 1;
+    orthoCamera.left = -orthoHalfHeight * aspect;
+    orthoCamera.right = orthoHalfHeight * aspect;
+    orthoCamera.top = orthoHalfHeight;
+    orthoCamera.bottom = -orthoHalfHeight;
+    orthoCamera.updateProjectionMatrix();
+}
+
+const camPerspButton = document.getElementById("camPersp");
+const camOrthoButton = document.getElementById("camOrtho");
+
+function setCameraMode(mode) {
+
+    const target = controls.target;
+    const offset = camera.position.clone().sub(target);
+
+    if (mode === "ortho" && camera !== orthoCamera) {
+        // Same framing: the ortho view height equals the perspective view height at the target.
+        orthoHalfHeight = offset.length() * TAN_HALF_FOV;
+        orthoCamera.zoom = 1;
+        orthoCamera.position.copy(camera.position);
+        orthoCamera.quaternion.copy(camera.quaternion);
+        updateOrthoFrustum();
+        camera = orthoCamera;
+    } else if (mode === "persp" && camera !== perspCamera) {
+        const distance = (orthoHalfHeight / orthoCamera.zoom) / TAN_HALF_FOV;
+        perspCamera.position.copy(target).addScaledVector(offset.normalize(), distance);
+        perspCamera.quaternion.copy(orthoCamera.quaternion);
+        camera = perspCamera;
+    }
+
+    controls.object = camera;
+    controls.update();
+
+    camPerspButton.classList.toggle("active", camera === perspCamera);
+    camOrthoButton.classList.toggle("active", camera === orthoCamera);
+}
+
+camPerspButton.addEventListener("click", () => setCameraMode("persp"));
+camOrthoButton.addEventListener("click", () => setCameraMode("ortho"));
+
+// =====================================
+// EXPAND / MINIMIZE THE VIEW
+// =====================================
+
+const dashboard = document.getElementById("dashboard");
+const expandButton = document.getElementById("expandBtn");
+
+function setExpanded(expanded) {
+    dashboard.classList.toggle("expanded", expanded);
+    expandButton.textContent = expanded ? "Minimize view" : "Expand view";
+}
+
+expandButton.addEventListener("click", () => {
+    setExpanded(!dashboard.classList.contains("expanded"));
+});
+
+document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setExpanded(false);
+});
+
+// =====================================
 // FIT CAMERA
 // =====================================
 
@@ -83,12 +155,21 @@ function frameObject(object, viewDir = new THREE.Vector3(0.58, 0.5, -0.69)) {
 
     const distance = maxDimension * 1.6;
 
-    camera.position.copy(center).addScaledVector(viewDir.clone().normalize(), distance);
-    camera.near = maxDimension / 500;
-    camera.far = maxDimension * 100;
-    camera.updateProjectionMatrix();
+    const position = center.clone().addScaledVector(viewDir.clone().normalize(), distance);
+
+    for (const cam of [perspCamera, orthoCamera]) {
+        cam.position.copy(position);
+        cam.near = maxDimension / 500;
+        cam.far = maxDimension * 100;
+    }
 
     controls.target.copy(center);
+    perspCamera.lookAt(center);
+    orthoCamera.lookAt(center);
+    orthoCamera.zoom = 1;
+    orthoHalfHeight = distance * TAN_HALF_FOV;
+    updateOrthoFrustum();
+    perspCamera.updateProjectionMatrix();
     controls.update();
 
     return { center, size };
@@ -231,6 +312,17 @@ function runDemo(now) {
 loadArm().catch((error) => {
     console.error("Could not load the robotic arm:", error);
     loadingText.textContent = "Could not load the model: " + error.message;
+});
+
+// Live ESP32 boards (status badges + optional encoder-driven Joint 1)
+initHardware({
+    // motor 1 turns Joint 1 (yaw), motor 2 swings Joint 2
+    onMotorAngle(motor, angle) {
+        const joint = joints.find((j) => j.cfg.id === (motor === 1 ? "yaw" : "swing"));
+        if (!joint) return;
+        demoBox.checked = false;
+        setJoint(joint, angle);
+    }
 });
 
 
@@ -387,8 +479,9 @@ new ResizeObserver(() => {
 
     if (width === 0 || height === 0) return;
 
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    perspCamera.aspect = width / height;
+    perspCamera.updateProjectionMatrix();
+    updateOrthoFrustum();
     renderer.setSize(width, height);
 
 }).observe(viewer);
