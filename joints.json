@@ -1,0 +1,32 @@
+{
+  "_comment": "Edit this file to change limits, axes or names. Positions are in mm in the assembly's zero pose (Y is up). 'node' must match a node name inside cad/arm.glb.",
+  "model": "cad/arm.glb",
+  "joints": [
+    {
+      "id": "yaw",
+      "label": "Joint 1 - Turret yaw",
+      "node": "Joint1_Yaw",
+      "parent": "Base",
+      "child": "Turret",
+      "type": "revolute",
+      "axis": [0, 1, 0],
+      "pivot_mm": [-157.5, 0, 0],
+      "min": -180,
+      "max": 180,
+      "default": 0
+    },
+    {
+      "id": "swing",
+      "label": "Joint 2 - Arm swing",
+      "node": "Joint2_Swing",
+      "parent": "Turret",
+      "child": "Arm",
+      "type": "revolute",
+      "axis": [0, 0, 1],
+      "pivot_mm": [-150.12, 177.6, -88.5],
+      "min": -90,
+      "max": 90,
+      "default": 0
+    }
+  ]
+}
