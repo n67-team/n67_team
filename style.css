@@ -42,30 +42,6 @@ main {
 
 /* Upload section */
 
-.upload-section {
-    text-align: center;
-    margin-bottom: 20px;
-}
-
-#stepFile {
-    display: none;
-}
-
-.upload-button {
-    display: inline-block;
-    background-color: #0284c7;
-    color: white;
-    padding: 12px 25px;
-    border-radius: 7px;
-    cursor: pointer;
-    font-weight: bold;
-    transition: background-color 0.2s;
-}
-
-.upload-button:hover {
-    background-color: #0369a1;
-}
-
 #status {
     color: #94a3b8;
     margin-top: 15px;
@@ -179,29 +155,6 @@ footer {
     color: #38bdf8;
 }
 
-.joint-row {
-    display: grid;
-    grid-template-columns: 200px 1fr 70px;
-    align-items: center;
-    gap: 14px;
-    margin: 14px 0;
-}
-
-.joint-row label {
-    color: #e2e8f0;
-}
-
-.joint-row input[type="range"] {
-    width: 100%;
-    accent-color: #0ea5e9;
-}
-
-.joint-row output {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    color: #94a3b8;
-}
-
 .button-row {
     display: flex;
     align-items: center;
@@ -228,24 +181,7 @@ button[hidden] {
     display: none;
 }
 
-.check {
-    color: #cbd5e1;
-    cursor: pointer;
-}
 
-.upload-section {
-    text-align: left;
-}
-
-@media (max-width: 600px) {
-    .joint-row {
-        grid-template-columns: 1fr 60px;
-    }
-    .joint-row input[type="range"] {
-        grid-column: 1 / -1;
-        grid-row: 2;
-    }
-}
 
 /* ---------- Hardware panel ---------- */
 
@@ -415,4 +351,105 @@ button[hidden] {
     .dashboard.expanded #masterCard { grid-column: 1; grid-row: 2; }
     #slaveCard,
     .dashboard.expanded #slaveCard  { grid-column: 1; grid-row: 3; }
+}
+
+/* ---------- Control panel (PID + manual control) ---------- */
+
+.lock-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.lock-row label {
+    color: #e2e8f0;
+    font-size: 14px;
+    white-space: nowrap;
+}
+
+.lock-row input {
+    flex: 1;
+    min-width: 0;
+}
+
+input[type="password"],
+input[type="number"] {
+    background: #0f172a;
+    color: #f1f5f9;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 7px 9px;
+    font-size: 14px;
+}
+
+input[type="number"] {
+    width: 74px;
+}
+
+input:disabled,
+button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+input:focus {
+    outline: 2px solid #0ea5e9;
+    outline-offset: 0;
+}
+
+button.danger {
+    background: #b91c1c;
+}
+
+button.danger:hover:not(:disabled) {
+    background: #991b1b;
+}
+
+#ctlStatus.green { color: #86efac; }
+#ctlStatus.red   { color: #fca5a5; }
+#ctlStatus.amber { color: #fcd34d; }
+
+.muted-inline {
+    color: #94a3b8;
+    font-weight: normal;
+    font-size: 12px;
+}
+
+.motor {
+    margin-top: 10px;
+}
+
+.motor-grid {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 14px;
+    align-items: start;
+}
+
+.ctl-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.ctl-row:first-child {
+    margin-top: 6px;
+}
+
+.ctl-label {
+    width: 48px;
+    color: #94a3b8;
+    font-size: 13px;
+}
+
+.ctl-row button {
+    padding: 6px 12px;
+    font-size: 13px;
+}
+
+@media (max-width: 1100px) {
+    .motor-grid { grid-template-columns: 1fr; }
 }

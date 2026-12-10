@@ -3,7 +3,7 @@
 ## Layout
 The arm is on the left (minimized by default), the Master MCU gyroscope readings top right, and the Slave MCU readings (JGA motor 1 and motor 2 encoders) bottom right. **Perspective / Orthographic** switches the camera, and **Expand view** (Esc to minimize) gives the arm the full page width with the MCU cards below it.
 
-Interactive Three.js viewer for the N67 arm. Two joint sliders, orbit controls, and per-link STEP downloads.
+Live Three.js model of the N67 arm. The model follows the real encoders; the only inputs on the page are the PID gains, target angles and jog/STOP buttons for the two motors (plus a passcode box). Per-link STEP files are available to download.
 
 ## Publish on GitHub Pages
 1. Put the contents of this folder in the root of your repository (replace the old files; delete the old stray file named `models`).
@@ -22,7 +22,7 @@ then open http://localhost:8000.
 | `index.html`, `style.css`, `script.js` | The page |
 | `joints.json` | Joint definitions: axis, pivot, limits, default angle. **Edit limits here.** |
 | `config.js` | Cloud broker address and your private topic prefix (must match the ESP32 `config.h`) |
-| `hardware.js` | Live link to the two ESP32 boards (status badges, readouts) |
+| `hardware.js` | Live link to the two ESP32 boards (status badges, readouts, PID and manual control) |
 | `cad/arm.glb` | Web model (meters). Node tree: `Base`, `Joint1_Yaw > Turret ... > Joint2_Swing > Arm` |
 | `cad/steps/1_base.step`, `2_turret.step`, `3_arm.step` | One STEP per link, in assembled (zero-pose) position |
 
@@ -44,6 +44,7 @@ The page subscribes to a public MQTT broker (HiveMQ) over secure WebSocket. Each
 - **Offline** (red): the broker published the board's "last will" (board lost WiFi or power; takes about 15 s)
 - **Never seen** (grey): the board has never reported on this topic prefix
 
-Each motor has "Move Joint" (motor 1 drives Joint 1, motor 2 drives Joint 2) and "Zero" (sets the current encoder angle as 0). Set `GEAR_RATIO_1` and `GEAR_RATIO_2` in the slave firmware first.
+## Controlling the motors
+The arm in the 3D view mirrors the encoder angles (motor 1 = Joint 1, motor 2 = Joint 2); there are no sliders. Per motor you can set **Kp / Ki / Kd** (Apply), a **target angle** (Go), and jog with **- / +**. **STOP** switches both motors off. Controls stay locked until the slave is online and you type the control passcode (it is the `CTRL_PASSCODE` in the slave's private `config.h`; never put it in this repository). Every command is signed with it (HMAC-SHA256), so the board ignores anything without it. Set `GEAR_RATIO_1` and `GEAR_RATIO_2` in the slave firmware first.
 
-**Privacy:** the broker is public. Your random `topicPrefix` in `config.js` is the only thing keeping others out, and anyone who finds it can read (or fake) your readings. Fine for a demo; do not use it to control anything safety-critical. A private broker with a password is the upgrade path.
+**Privacy:** the broker is public. Your random `topicPrefix` in `config.js` is the only thing keeping others out, and anyone who finds it can read (or fake) your readings. Fine for a demo; the passcode-signed commands stop strangers from moving the motors, but keep a hardware power switch within reach. A private broker with a password is the upgrade path.

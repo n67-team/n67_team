@@ -11,15 +11,6 @@ import { initHardware } from "./hardware.js";
 
 const viewer = document.getElementById("viewer");
 const loadingText = document.getElementById("loading");
-const fileInput = document.getElementById("stepFile");
-const statusText = document.getElementById("status");
-const backButton = document.getElementById("backToArm");
-const jointsBox = document.getElementById("joints");
-const resetButton = document.getElementById("resetPose");
-const demoBox = document.getElementById("demo");
-
-const DEFAULT_STATUS =
-    "Optional: view any STEP file from your computer (nothing is uploaded).";
 
 
 // =====================================
@@ -72,7 +63,7 @@ scene.add(fillLight);
 
 
 // =====================================
-// FIT CAMERA + PERSPECTIVE / ORTHOGRAPHIC SWITCH
+// PERSPECTIVE / ORTHOGRAPHIC SWITCH
 // =====================================
 
 function updateOrthoFrustum() {
@@ -117,6 +108,7 @@ function setCameraMode(mode) {
 camPerspButton.addEventListener("click", () => setCameraMode("persp"));
 camOrthoButton.addEventListener("click", () => setCameraMode("ortho"));
 
+
 // =====================================
 // EXPAND / MINIMIZE THE VIEW
 // =====================================
@@ -136,6 +128,7 @@ expandButton.addEventListener("click", () => {
 document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") setExpanded(false);
 });
+
 
 // =====================================
 // FIT CAMERA
@@ -178,62 +171,23 @@ function frameObject(object, viewDir = new THREE.Vector3(0.58, 0.5, -0.69)) {
 
 // =====================================
 // ROBOTIC ARM (GLB + joints.json)
+// The pose is not user-controlled: it follows the motor encoders.
 // =====================================
 
 const armGroup = new THREE.Group();
 scene.add(armGroup);
 
-const joints = [];          // { cfg, node, axis, slider, output, value }
-let demoStart = 0;
+const joints = [];          // { cfg, node, axis }
 
 function setJoint(joint, degrees) {
 
     const clamped = Math.min(joint.cfg.max, Math.max(joint.cfg.min, degrees));
+    joint.current = clamped;
 
-    joint.value = clamped;
     joint.node.quaternion.setFromAxisAngle(
         joint.axis,
         THREE.MathUtils.degToRad(clamped)
     );
-    joint.slider.value = clamped;
-    joint.output.textContent = Math.round(clamped) + "°";
-}
-
-function buildSliders() {
-
-    jointsBox.innerHTML = "";
-
-    for (const joint of joints) {
-
-        const row = document.createElement("div");
-        row.className = "joint-row";
-
-        const label = document.createElement("label");
-        label.textContent = joint.cfg.label;
-        label.htmlFor = "slider-" + joint.cfg.id;
-
-        const slider = document.createElement("input");
-        slider.type = "range";
-        slider.id = "slider-" + joint.cfg.id;
-        slider.min = joint.cfg.min;
-        slider.max = joint.cfg.max;
-        slider.step = 1;
-
-        const output = document.createElement("output");
-
-        slider.addEventListener("input", () => {
-            demoBox.checked = false;
-            setJoint(joint, Number(slider.value));
-        });
-
-        row.append(label, slider, output);
-        jointsBox.appendChild(row);
-
-        joint.slider = slider;
-        joint.output = output;
-
-        setJoint(joint, joint.cfg.default ?? 0);
-    }
 }
 
 async function loadArm() {
@@ -266,47 +220,21 @@ async function loadArm() {
         joints.push({
             cfg,
             node,
-            axis: new THREE.Vector3(...cfg.axis).normalize(),
-            value: 0
+            axis: new THREE.Vector3(...cfg.axis).normalize()
         });
     }
 
-    buildSliders();
     frameObject(armGroup);
 
     // Floor grid at the lowest point of the model.
     const box = new THREE.Box3().setFromObject(armGroup);
+    const center = box.getCenter(new THREE.Vector3());
     const grid = new THREE.GridHelper(1, 20, 0x475569, 0x334155);
     grid.scale.setScalar(box.getSize(new THREE.Vector3()).length() * 1.1);
-    grid.position.set(
-        box.getCenter(new THREE.Vector3()).x,
-        box.min.y - 0.0005,
-        box.getCenter(new THREE.Vector3()).z
-    );
+    grid.position.set(center.x, box.min.y - 0.0005, center.z);
     scene.add(grid);
 
     loadingText.remove();
-}
-
-resetButton.addEventListener("click", () => {
-    demoBox.checked = false;
-    joints.forEach((joint) => setJoint(joint, joint.cfg.default ?? 0));
-});
-
-demoBox.addEventListener("change", () => {
-    demoStart = performance.now();
-});
-
-// Gentle sweep through each joint's range while "Auto demo" is on.
-function runDemo(now) {
-
-    const t = (now - demoStart) / 1000;
-
-    joints.forEach((joint, i) => {
-        const mid = (joint.cfg.max + joint.cfg.min) / 2;
-        const amp = (joint.cfg.max - joint.cfg.min) / 2;
-        setJoint(joint, mid + amp * Math.sin(t * (0.6 + 0.35 * i)));
-    });
 }
 
 loadArm().catch((error) => {
@@ -314,157 +242,13 @@ loadArm().catch((error) => {
     loadingText.textContent = "Could not load the model: " + error.message;
 });
 
-// Live ESP32 boards (status badges + optional encoder-driven Joint 1)
+// Live ESP32 boards: status, readings, PID + manual control.
+// Motor 1 turns Joint 1 (yaw), motor 2 swings Joint 2.
 initHardware({
-    // motor 1 turns Joint 1 (yaw), motor 2 swings Joint 2
     onMotorAngle(motor, angle) {
         const joint = joints.find((j) => j.cfg.id === (motor === 1 ? "yaw" : "swing"));
-        if (!joint) return;
-        demoBox.checked = false;
-        setJoint(joint, angle);
+        if (joint) setJoint(joint, angle);
     }
-});
-
-
-// =====================================
-// OPTIONAL: INSPECT ANOTHER STEP FILE
-// =====================================
-
-let currentModel = null;
-let loading = false;
-
-const occtPromise = window.occtimportjs
-    ? window.occtimportjs({
-        locateFile: (path) =>
-            "https://cdn.jsdelivr.net/npm/occt-import-js@0.0.23/dist/" + path
-    })
-    : null;
-
-function removeCurrentModel() {
-
-    if (!currentModel) return;
-
-    scene.remove(currentModel);
-
-    currentModel.traverse((object) => {
-        if (object.geometry) object.geometry.dispose();
-        if (object.material) {
-            [].concat(object.material).forEach((material) => material.dispose());
-        }
-    });
-
-    currentModel = null;
-}
-
-function createModel(result) {
-
-    const group = new THREE.Group();
-
-    for (const part of result.meshes) {
-
-        const geometry = new THREE.BufferGeometry();
-
-        geometry.setAttribute(
-            "position",
-            new THREE.Float32BufferAttribute(part.attributes.position.array, 3)
-        );
-
-        if (part.attributes.normal) {
-            geometry.setAttribute(
-                "normal",
-                new THREE.Float32BufferAttribute(part.attributes.normal.array, 3)
-            );
-        } else {
-            geometry.computeVertexNormals();
-        }
-
-        geometry.setIndex(
-            new THREE.BufferAttribute(new Uint32Array(part.index.array), 1)
-        );
-
-        const color = part.color || [0.65, 0.72, 0.85];
-
-        const material = new THREE.MeshStandardMaterial({
-            color: new THREE.Color(color[0], color[1], color[2]),
-            metalness: 0.35,
-            roughness: 0.55,
-            side: THREE.DoubleSide
-        });
-
-        group.add(new THREE.Mesh(geometry, material));
-    }
-
-    if (group.children.length === 0) {
-        throw new Error("No geometry found in STEP file.");
-    }
-
-    return group;
-}
-
-function showArm(visible) {
-    armGroup.visible = visible;
-    document.getElementById("jointPanel").hidden = !visible;
-    backButton.hidden = visible;
-}
-
-fileInput.addEventListener("change", async (event) => {
-
-    const file = event.target.files[0];
-
-    if (!file || loading) return;
-
-    if (!/\.(step|stp)$/i.test(file.name)) {
-        statusText.textContent = "Please select a STEP or STP file.";
-        return;
-    }
-
-    loading = true;
-    fileInput.disabled = true;
-
-    try {
-
-        if (!occtPromise) throw new Error("The STEP reader could not be loaded.");
-
-        statusText.textContent = "Initializing STEP reader...";
-        const occt = await occtPromise;
-
-        statusText.textContent = "Reading " + file.name + "...";
-        const buffer = await file.arrayBuffer();
-        const result = occt.ReadStepFile(new Uint8Array(buffer), null);
-
-        if (!result.success) throw new Error("Could not read this STEP file.");
-
-        statusText.textContent = "Building 3D model...";
-        const newModel = createModel(result);
-
-        removeCurrentModel();
-        currentModel = newModel;
-        scene.add(currentModel);
-
-        showArm(false);
-        demoBox.checked = false;
-        frameObject(currentModel);
-
-        statusText.textContent = "Successfully loaded: " + file.name;
-
-    } catch (error) {
-
-        console.error("STEP loading error:", error);
-        statusText.textContent = "Error: " + error.message;
-
-    } finally {
-
-        loading = false;
-        fileInput.disabled = false;
-        fileInput.value = "";
-    }
-});
-
-backButton.addEventListener("click", () => {
-    removeCurrentModel();
-    showArm(true);
-    frameObject(armGroup);
-    statusText.textContent = DEFAULT_STATUS;
 });
 
 
@@ -491,8 +275,10 @@ new ResizeObserver(() => {
 // RENDER LOOP
 // =====================================
 
-renderer.setAnimationLoop((now) => {
-    if (demoBox.checked && joints.length) runDemo(now);
+renderer.setAnimationLoop(() => {
     controls.update();
     renderer.render(scene, camera);
 });
+
+// read-only state for automated tests
+window.__jointAngles = () => Object.fromEntries(joints.map((j) => [j.cfg.id, j.current]));

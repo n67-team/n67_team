@@ -1,10 +1,15 @@
 // Live link to the two ESP32 boards through an MQTT broker.
+//
 //   <prefix>/master/status  retained  {"state":"online"|"offline","ip":..,"rssi":..}
 //   <prefix>/master/state   10 Hz     {"t","gx","gy","gz","ix","iy","iz","link"}
 //   <prefix>/slave/status   retained  same as above
-//   <prefix>/slave/state    10 Hz     {"t","m1":{"counts","deg","rpm"},"m2":{...}}
-// "offline" is published by the broker itself (MQTT last will) when a board
-// drops off WiFi or loses power, so the badge turns red within ~15 seconds.
+//   <prefix>/slave/state    10 Hz     {"t","m1":{counts,deg,rpm,tgt,pwm,kp,ki,kd,en,f},"m2":{...},"cid","ack"}
+//   <prefix>/slave/cmd      website -> slave, NOT retained:  "ts,cid,motor,type,a,b,c*<hmac>"
+//
+// The only things a visitor can do are: type PID gains, set a target angle
+// (Go / jog), and STOP. Each command is signed with HMAC-SHA256 using the
+// control passcode, which is typed in the page and never stored or sent. The
+// slave rejects anything that is not signed, too old, or replayed.
 
 import { HW_CONFIG } from "./config.js";
 
@@ -15,17 +20,31 @@ const devices = {
     slave:  { status: null, ip: "", rssi: null, lastData: 0, data: null }
 };
 
-// One entry per JGA motor: encoder angle shown = reported angle - zero.
 const motors = [
-    { key: "m1", zero: 0, last: null, dataId: "hwM1Data", driveId: "hwDrive1", zeroId: "hwZero1" },
-    { key: "m2", zero: 0, last: null, dataId: "hwM2Data", driveId: "hwDrive2", zeroId: "hwZero2" }
+    { n: 1, key: "m1", dataId: "hwM1Data", filled: false },
+    { n: 2, key: "m2", dataId: "hwM2Data", filled: false }
 ];
 
+let client = null;
 let brokerState = "connecting";
+let lastTs = 0;
+let lastCid = 0;
+let ctlMessage = null;       // { text, cls } shown under the passcode box
 
-function wrap180(angle) {
-    return ((((angle + 180) % 360) + 360) % 360) - 180;
-}
+const ACK_TEXT = {
+    ok:     ["green", "Command accepted"],
+    badsig: ["red",   "Rejected: wrong passcode"],
+    stale:  ["red",   "Rejected: the clocks differ by more than 30 s (check your computer's clock)"],
+    replay: ["red",   "Rejected: command was not newer than the last one"],
+    range:  ["red",   "Rejected by the slave: value out of range"],
+    format: ["red",   "Rejected by the slave: unreadable command"],
+    busy:   ["amber", "Slave is busy, try again"]
+};
+
+
+// ------------------------------------------------------------------
+// Status badges and readings
+// ------------------------------------------------------------------
 
 function setBadge(el, cls, text) {
     el.className = "badge " + cls;
@@ -67,6 +86,14 @@ function fmt(value, digits = 1) {
     return Number.isFinite(value) ? (value >= 0 ? "+" : "") + value.toFixed(digits) : "-";
 }
 
+function motorText(e) {
+    const state = e.f ? "STOPPED (" + e.f + ")" : (e.en ? "holding target" : "motor off");
+    return "angle  " + fmt(e.deg) + " deg   target " + (e.en ? fmt(e.tgt) : "-") +
+        "\nspeed  " + fmt(e.rpm) + " rpm   output " + fmt(e.pwm, 0) + " %" +
+        "\nPID    Kp " + e.kp.toFixed(2) + "  Ki " + e.ki.toFixed(2) + "  Kd " + e.kd.toFixed(2) +
+        "\nstatus " + state;
+}
+
 function render() {
 
     const now = Date.now();
@@ -94,27 +121,180 @@ function render() {
     const slaveShown = s && devices.slave.status !== "offline";
     for (const motor of motors) {
         const e = slaveShown ? s[motor.key] : null;
-        $(motor.dataId).textContent = e
-            ? "angle  " + fmt(e.deg - motor.zero) + " deg" +
-              "\nspeed  " + fmt(e.rpm) + " rpm" +
-              "\ncounts " + e.counts
-            : "-";
+        $(motor.dataId).textContent = e ? motorText(e) : "-";
+    }
+
+    updateControls();
+}
+
+
+// ------------------------------------------------------------------
+// Controls (locked until a passcode is typed and the slave is online)
+// ------------------------------------------------------------------
+
+function controlsReady() {
+    return brokerState === "connected" &&
+           devices.slave.status === "online" &&
+           $("ctlPass").value.length > 0;
+}
+
+function setCtlMessage(text, cls) {
+    ctlMessage = text ? { text, cls } : null;
+    updateControls();
+}
+
+function updateControls() {
+
+    const ready = controlsReady();
+
+    for (const id of ["stopAll"]) $(id).disabled = !ready;
+    for (const motor of motors) {
+        for (const base of ["kp", "ki", "kd", "tgt", "applyPid", "go", "jogMinus", "jogPlus"]) {
+            $(base + motor.n).disabled = !ready;
+        }
+    }
+
+    const el = $("ctlStatus");
+    let text, cls;
+    if (ctlMessage) {
+        text = ctlMessage.text; cls = ctlMessage.cls;
+    } else if (brokerState !== "connected") {
+        text = "Waiting for the cloud connection..."; cls = "";
+    } else if (devices.slave.status !== "online") {
+        text = "Controls are off while the slave is not connected."; cls = "";
+    } else if ($("ctlPass").value.length === 0) {
+        text = "Controls are locked. Enter the passcode from the slave's config.h."; cls = "";
+    } else {
+        text = "Unlocked. Motors stay off until you press Go or a jog button."; cls = "";
+    }
+    el.textContent = text;
+    el.className = "muted" + (cls ? " " + cls : "");
+}
+
+async function sign(message, passcode) {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+        "raw", enc.encode(passcode), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+    return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sendCommand(motor, type, a = 0, b = 0, c = 0, label = type) {
+
+    if (!client || !client.connected) {
+        setCtlMessage("Not connected to the cloud.", "red");
+        return;
+    }
+    if (!(window.crypto && window.crypto.subtle)) {
+        setCtlMessage("This browser cannot sign commands (needs a secure https page).", "red");
+        return;
+    }
+
+    lastTs = Math.max(Date.now(), lastTs + 1);        // strictly increasing, even across fast clicks
+    const cid = Math.floor(Math.random() * 1e9) + 1;
+    const message = [lastTs, cid, motor, type, a.toFixed(4), b.toFixed(4), c.toFixed(4)].join(",");
+    const signature = await sign(message, $("ctlPass").value);
+
+    lastCid = cid;
+    setCtlMessage("Sending: " + label + "...", "amber");
+    client.publish(HW_CONFIG.topicPrefix + "/slave/cmd", message + "*" + signature,
+                   { qos: 0, retain: false });
+}
+
+function readGain(id, name) {
+    const v = Number($(id).value);
+    if ($(id).value.trim() === "" || !Number.isFinite(v) || v < 0 || v > HW_CONFIG.maxGain) {
+        throw new Error(name + " must be a number from 0 to " + HW_CONFIG.maxGain);
+    }
+    return v;
+}
+
+function readTarget(n) {
+    const v = Number($("tgt" + n).value);
+    const lim = HW_CONFIG.limits[n];
+    if ($("tgt" + n).value.trim() === "" || !Number.isFinite(v) || v < lim.min || v > lim.max) {
+        throw new Error("Motor " + n + " target must be from " + lim.min + " to " + lim.max + " degrees");
+    }
+    return v;
+}
+
+function guarded(fn) {
+    return async () => {
+        try { await fn(); }
+        catch (error) { setCtlMessage(error.message, "red"); }
+    };
+}
+
+function jog(n, direction) {
+    const lim = HW_CONFIG.limits[n];
+    const e = devices.slave.data && devices.slave.data["m" + n];
+    const field = Number($("tgt" + n).value);
+    const base = e && e.en ? e.tgt : (e ? e.deg : (Number.isFinite(field) ? field : 0));
+    const target = Math.min(lim.max, Math.max(lim.min, Math.round((base + direction * HW_CONFIG.jogStepDeg) * 10) / 10));
+    $("tgt" + n).value = target;
+    return sendCommand(n, "tgt", target, 0, 0, "motor " + n + " to " + target + " deg");
+}
+
+function wireControls() {
+
+    $("ctlPass").addEventListener("input", () => { setCtlMessage(null); });
+
+    $("stopAll").addEventListener("click", guarded(
+        () => sendCommand(0, "stop", 0, 0, 0, "STOP")));
+
+    for (const motor of motors) {
+        const n = motor.n;
+
+        $("applyPid" + n).addEventListener("click", guarded(() => {
+            const kp = readGain("kp" + n, "Kp"), ki = readGain("ki" + n, "Ki"), kd = readGain("kd" + n, "Kd");
+            return sendCommand(n, "pid", kp, ki, kd, "PID for motor " + n);
+        }));
+
+        $("go" + n).addEventListener("click", guarded(() => {
+            const target = readTarget(n);
+            return sendCommand(n, "tgt", target, 0, 0, "motor " + n + " to " + target + " deg");
+        }));
+
+        $("jogMinus" + n).addEventListener("click", guarded(() => jog(n, -1)));
+        $("jogPlus" + n).addEventListener("click", guarded(() => jog(n, +1)));
+
+        // Enter in a field does the natural thing
+        for (const id of ["kp", "ki", "kd"]) {
+            $(id + n).addEventListener("keydown", (ev) => { if (ev.key === "Enter") $("applyPid" + n).click(); });
+        }
+        $("tgt" + n).addEventListener("keydown", (ev) => { if (ev.key === "Enter") $("go" + n).click(); });
     }
 }
+
+// Fill the PID boxes with what the slave is really using (once, so typing is never overwritten)
+function fillFromDevice(motor, e) {
+    if (motor.filled) return;
+    motor.filled = true;
+    $("kp" + motor.n).value = e.kp;
+    $("ki" + motor.n).value = e.ki;
+    $("kd" + motor.n).value = e.kd;
+    $("tgt" + motor.n).value = Math.round(e.deg);
+}
+
+function handleAck(msg) {
+    if (!lastCid || msg.cid !== lastCid) return;
+    const [cls, text] = ACK_TEXT[msg.ack] || ["amber", "Slave answered: " + msg.ack];
+    lastCid = 0;
+    setCtlMessage(text, cls);
+}
+
+
+// ------------------------------------------------------------------
+// MQTT
+// ------------------------------------------------------------------
 
 export function initHardware({ onMotorAngle }) {
 
     try {
 
+        wireControls();
         render();
         setInterval(render, 500);
-
-        for (const motor of motors) {
-            $(motor.zeroId).addEventListener("click", () => {
-                if (motor.last !== null) motor.zero = motor.last;
-                render();
-            });
-        }
 
         if (!window.mqtt) {
             brokerState = "missing";
@@ -123,7 +303,7 @@ export function initHardware({ onMotorAngle }) {
         }
 
         const prefix = HW_CONFIG.topicPrefix;
-        const client = window.mqtt.connect(HW_CONFIG.brokerUrl, {
+        client = window.mqtt.connect(HW_CONFIG.brokerUrl, {
             clientId: "web-" + Math.random().toString(16).slice(2, 10),
             reconnectPeriod: 2000,
             connectTimeout: 8000,
@@ -163,14 +343,13 @@ export function initHardware({ onMotorAngle }) {
                 if (dev.status === null) dev.status = "online";
 
                 if (role === "slave") {
-                    motors.forEach((motor, index) => {
+                    for (const motor of motors) {
                         const e = msg[motor.key];
-                        if (!e || !Number.isFinite(e.deg)) return;
-                        motor.last = e.deg;
-                        if ($(motor.driveId).checked) {
-                            onMotorAngle(index + 1, wrap180(e.deg - motor.zero));
-                        }
-                    });
+                        if (!e || !Number.isFinite(e.deg)) continue;
+                        fillFromDevice(motor, e);
+                        onMotorAngle(motor.n, e.deg);   // the 3D arm always mirrors the encoders
+                    }
+                    handleAck(msg);
                 }
             }
             render();
